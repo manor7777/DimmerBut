@@ -51,7 +51,9 @@ const GAIN_EPSILON = 0.0005;
 const GainEffect = GObject.registerClass(
 class DimmerButGainEffect extends Clutter.ShaderEffect {
     _init(r, g, b) {
-        super._init({shader_type: Clutter.ShaderType.FRAGMENT_SHADER});
+        // The default shader type is fragment on every supported GNOME. (Clutter.ShaderType was removed
+        // in GNOME 50, where it became Cogl.ShaderType, so don't name the enum at all.)
+        super._init();
         this.set_shader_source(`
             uniform sampler2D tex;
             void main() {
@@ -192,9 +194,24 @@ class DimmerButIndicator extends PanelMenu.Button {
         this._night.connect('activate', () => this._setNight(!this._nightSwitch.state));
         this._main.addMenuItem(this._night);
 
+        // Shown only when the dim/tint effect could not be applied on this GNOME version.
+        this._effectError = new PopupMenu.PopupBaseMenuItem({activate: false, can_focus: false});
+        this._effectErrorLabel = new St.Label({text: '', style_class: 'dimmerbut-hint', x_expand: true});
+        this._effectErrorLabel.clutter_text.line_wrap = true;
+        this._effectErrorLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._effectError.add_child(this._effectErrorLabel);
+        this._effectError.visible = false;
+        this._main.addMenuItem(this._effectError);
+
         this._main.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const settings = new PopupMenu.PopupMenuItem('Settings…');
-        settings.connect('activate', () => this._ext.openPreferences());
+        settings.connect('activate', () => {
+            try {
+                this._ext.openPreferences();
+            } catch (e) {
+                console.error(`DimmerBut: could not open settings: ${e.message}\n${e.stack}`);
+            }
+        });
         this._main.addMenuItem(settings);
         const quit = new PopupMenu.PopupMenuItem('Quit DimmerBut');
         quit.connect('activate', () => this._proxy?.QuitRemote(() => {}));
@@ -236,7 +253,13 @@ class DimmerButIndicator extends PanelMenu.Button {
             this._nightSwitch.state = false;
             if (`${err.message}`.includes('NeedsLocation')) {
                 this.menu.close();
-                this._ext.openPreferences();
+                try {
+                    this._ext.openPreferences();
+                } catch (e) {
+                    console.error(`DimmerBut: could not open settings: ${e.message}\n${e.stack}`);
+                }
+            } else {
+                console.error(`DimmerBut: SetNight failed: ${err.message}`);
             }
         });
     }
@@ -280,6 +303,12 @@ class DimmerButIndicator extends PanelMenu.Button {
         this._proxy = proxy;
         this.reactive = true;
         this.opacity = 255;
+    }
+
+    /** Shows (or, with null, clears) a flyout warning that dimming/tint cannot be applied. */
+    setEffectError(msg) {
+        this._effectErrorLabel.text = msg ?? '';
+        this._effectError.visible = !!msg;
     }
 
     setOffline() {
@@ -461,9 +490,17 @@ export default class DimmerButExtension extends Extension {
             return;
         this._removeEffect();
         this._gains = [r, g, b];
-        this._effect = new GainEffect(r, g, b);
-        Main.uiGroup.add_effect_with_name('dimmerbut-gain', this._effect);
-        Main.uiGroup.queue_redraw();
+        try {
+            this._effect = new GainEffect(r, g, b);
+            Main.uiGroup.add_effect_with_name('dimmerbut-gain', this._effect);
+            Main.uiGroup.queue_redraw();
+            this._indicator?.setEffectError(null);
+        } catch (e) {
+            console.error(`DimmerBut: could not apply the dim/tint effect: ${e.message}\n${e.stack}`);
+            this._effect = null;
+            this._gains = [1, 1, 1];
+            this._indicator?.setEffectError(`Dimming unavailable on this GNOME version (${e.message})`);
+        }
     }
 
     _removeEffect() {

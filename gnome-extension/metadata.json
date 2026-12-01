@@ -2,7 +2,7 @@
   "uuid": "dimmerbut@manor7777.github.io",
   "name": "DimmerBut",
   "description": "Dim your screen below its minimum brightness, control monitor brightness (DDC/CI and laptop panels) and apply an f.lux-style night mode, from a flyout in the top bar.\n\nRequires the dimmerbut background service, installed by the DimmerBut package.",
-  "shell-version": ["46", "47", "48", "49", "50"],
+  "shell-version": ["50"],
   "settings-schema": "org.gnome.shell.extensions.dimmerbut",
   "url": "https://github.com/manor7777/DimmerBut",
   "version-name": "0.2.0"
