@@ -172,3 +172,46 @@ fn sun_minutes(d: NaiveDate, lat: f64, lon: f64, rising: bool) -> Option<f64> {
     let local = Local.from_utc_datetime(&utc.naive_utc());
     Some(minutes_of(local))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn at(h: u32, m: u32) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 6, 15, h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn daylight_is_neutral() {
+        assert!(get_gains(6500.0).iter().all(|g| (g - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn warm_light_cuts_blue_most() {
+        let g = get_gains(2700.0);
+        assert!(g[0] >= g[1] && g[1] > g[2], "{g:?}");
+        assert!(g[2] < 0.6, "{g:?}");
+    }
+
+    #[test]
+    fn kelvin_follows_the_day() {
+        let s = AppSettings::default(); // no location: sunrise 07:00, sunset 19:00; wake 07:30; 60 min ramps
+        assert_eq!(get_kelvin(&s, at(12, 0)), s.day_kelvin as f64);
+        assert_eq!(get_kelvin(&s, at(3, 0)), s.bed_kelvin as f64);
+        let mid = get_kelvin(&s, at(19, 30)); // halfway through the sunset ease
+        assert!((mid - (s.day_kelvin + s.sunset_kelvin) as f64 / 2.0).abs() < 1.0, "{mid}");
+    }
+
+    #[test]
+    fn schedule_ramps_and_wraps_past_midnight() {
+        let s = AppSettings::default(); // 22:00 -> 07:00, 30 minute ramp
+        assert_eq!(schedule_factor(&s, at(12, 0)), 0.0);
+        assert_eq!(schedule_factor(&s, at(22, 0)), 0.0);
+        assert!((schedule_factor(&s, at(22, 15)) - 0.5).abs() < 1e-9);
+        assert_eq!(schedule_factor(&s, at(23, 30)), 1.0);
+        assert_eq!(schedule_factor(&s, at(3, 0)), 1.0);
+        assert!((schedule_factor(&s, at(7, 15)) - 0.5).abs() < 1e-9);
+        assert_eq!(schedule_factor(&s, at(7, 45)), 0.0);
+    }
+}

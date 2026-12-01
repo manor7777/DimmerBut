@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.dimmerbut" path="/org/gnome/shell/extensions/dimmerbut/">
+    <key name="start-at-login" type="b">
+      <default>true</default>
+      <summary>Start the DimmerBut service at login</summary>
+      <description>When off, the service only starts the first time the top-bar icon is opened.</description>
+    </key>
+    <key name="hotkeys-enabled" type="b">
+      <default>false</default>
+      <summary>Enable the dimming hotkeys</summary>
+    </key>
+    <key name="hotkey-increase" type="as">
+      <default>["&lt;Control&gt;&lt;Alt&gt;Up"]</default>
+      <summary>Dim one step further</summary>
+    </key>
+    <key name="hotkey-decrease" type="as">
+      <default>["&lt;Control&gt;&lt;Alt&gt;Down"]</default>
+      <summary>Dim one step less</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -1,39 +1,118 @@
-//! Applies dimming and the night-mode tint together as ONE colour matrix using the Windows Magnification
-//! API full-screen colour effect (works on video/MPO planes, taskbar and Start menu).
+//! Combines dimming and the night-mode tint into ONE set of per-channel gains.
 //! Each channel gain = night_gain(channel) * dim_factor.
+//!
+//! How the gains reach the screen is platform specific (`backend`): Windows uses the Magnification API
+//! full-screen colour effect (works on video/MPO planes, taskbar and Start menu); on Linux the daemon
+//! publishes the gains over D-Bus and the GNOME Shell extension applies them as a stage-wide shader.
 
 use crate::nightmode;
 use crate::settings::{AppSettings, MAX_LEVEL};
-use windows::Win32::UI::Magnification::{MAGCOLOREFFECT, MagInitialize, MagSetFullscreenColorEffect, MagUninitialize};
+
+#[cfg(windows)]
+mod backend {
+    use windows::Win32::UI::Magnification::{MAGCOLOREFFECT, MagInitialize, MagSetFullscreenColorEffect, MagUninitialize};
+
+    pub struct Backend {
+        mag_ready: bool,
+    }
+
+    fn build_matrix(r: f32, g: f32, b: f32) -> MAGCOLOREFFECT {
+        let mut m = MAGCOLOREFFECT { transform: [0.0; 25] };
+        m.transform[0] = r;
+        m.transform[6] = g;
+        m.transform[12] = b;
+        m.transform[18] = 1.0;
+        m.transform[24] = 1.0;
+        m
+    }
+
+    impl Backend {
+        pub fn new() -> Self {
+            Self { mag_ready: false }
+        }
+
+        pub fn set(&mut self, r: f32, g: f32, b: f32, active: bool) {
+            unsafe {
+                if !self.mag_ready {
+                    if !active {
+                        return;
+                    }
+                    self.mag_ready = MagInitialize().as_bool();
+                    if !self.mag_ready {
+                        return;
+                    }
+                }
+
+                let fx = build_matrix(r, g, b);
+                let _ = MagSetFullscreenColorEffect(&fx);
+
+                if !active {
+                    let _ = MagUninitialize();
+                    self.mag_ready = false;
+                }
+            }
+        }
+
+        pub fn shutdown(&mut self) {
+            if self.mag_ready {
+                unsafe {
+                    let _ = MagSetFullscreenColorEffect(&build_matrix(1.0, 1.0, 1.0));
+                    let _ = MagUninitialize();
+                }
+                self.mag_ready = false;
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod backend {
+    /// Nothing to do here: the daemon reads `DimController::gains` and hands them to the shell extension.
+    pub struct Backend;
+
+    impl Backend {
+        pub fn new() -> Self {
+            Self
+        }
+
+        pub fn set(&mut self, _r: f32, _g: f32, _b: f32, _active: bool) {}
+        pub fn shutdown(&mut self) {}
+    }
+}
 
 pub struct DimController {
     level: i32,
-    mag_ready: bool,
+    backend: backend::Backend,
+    /// The per-channel gains (0..1) last applied; all 1.0 means the screen is untouched.
+    gains: [f32; 3],
     kelvin: f64,
     last_raised_kelvin: f64,
     /// Extra dimming (0..MAX_LEVEL %) from the dim schedule when no monitor can be controlled; stacks on `level`.
     sched: f32,
 }
 
-fn build_matrix(r: f32, g: f32, b: f32) -> MAGCOLOREFFECT {
-    let mut m = MAGCOLOREFFECT { transform: [0.0; 25] };
-    m.transform[0] = r;
-    m.transform[6] = g;
-    m.transform[12] = b;
-    m.transform[18] = 1.0;
-    m.transform[24] = 1.0;
-    m
-}
-
 impl DimController {
     pub fn new(s: &AppSettings) -> Self {
-        let mut c = Self { level: s.startup_level.clamp(0, MAX_LEVEL), mag_ready: false, kelvin: 0.0, last_raised_kelvin: 0.0, sched: 0.0 };
+        let mut c = Self {
+            level: s.startup_level.clamp(0, MAX_LEVEL),
+            backend: backend::Backend::new(),
+            gains: [1.0; 3],
+            kelvin: 0.0,
+            last_raised_kelvin: 0.0,
+            sched: 0.0,
+        };
         c.apply(s);
         c
     }
 
     pub fn level(&self) -> i32 {
         self.level
+    }
+
+    /// The per-channel gains (red, green, blue) currently applied to the screen.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn gains(&self) -> [f32; 3] {
+        self.gains
     }
 
     pub fn effective_level(&self, s: &AppSettings) -> i32 {
@@ -100,25 +179,8 @@ impl DimController {
         let (r, g, b) = (gains[0] * dim_f, gains[1] * dim_f, gains[2] * dim_f);
         let active = r < 0.9999 || g < 0.9999 || b < 0.9999;
 
-        unsafe {
-            if !self.mag_ready {
-                if !active {
-                    return false;
-                }
-                self.mag_ready = MagInitialize().as_bool();
-                if !self.mag_ready {
-                    return false;
-                }
-            }
-
-            let fx = build_matrix(r, g, b);
-            let _ = MagSetFullscreenColorEffect(&fx);
-
-            if !active {
-                let _ = MagUninitialize();
-                self.mag_ready = false;
-            }
-        }
+        self.gains = if active { [r, g, b] } else { [1.0; 3] };
+        self.backend.set(r, g, b, active);
 
         if s.night_enabled && (self.kelvin - self.last_raised_kelvin).abs() >= 25.0 {
             self.last_raised_kelvin = self.kelvin;
@@ -129,13 +191,8 @@ impl DimController {
 
     /// Restores the screen to normal.
     pub fn shutdown(&mut self) {
-        if self.mag_ready {
-            unsafe {
-                let _ = MagSetFullscreenColorEffect(&build_matrix(1.0, 1.0, 1.0));
-                let _ = MagUninitialize();
-            }
-            self.mag_ready = false;
-        }
+        self.gains = [1.0; 3];
+        self.backend.shutdown();
     }
 }
 

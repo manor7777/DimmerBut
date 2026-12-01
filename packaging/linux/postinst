@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    modprobe i2c-dev 2>/dev/null || true
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules 2>/dev/null || true
+        udevadm trigger --subsystem-match=i2c-dev --action=add 2>/dev/null || true
+    fi
+    cat <<MSG
+DimmerBut installed.
+  1. Log out and back in once (GNOME on Wayland only discovers new extensions at login).
+  2. Enable the extension:  gnome-extensions enable dimmerbut@manor7777.github.io
+  3. If monitor brightness sliders are missing, run:  dimmerbut --diagnose
+MSG
+fi
+exit 0

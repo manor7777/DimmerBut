@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::sync::OnceLock;
 use std::time::Duration;
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::TlsConfig;
 
 pub struct GeoResult {
     pub display_name: String,
@@ -14,12 +14,23 @@ pub struct GeoResult {
     pub longitude: f64,
 }
 
+#[cfg(windows)]
+fn tls_config() -> TlsConfig {
+    use ureq::tls::{RootCerts, TlsProvider};
+    TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build()
+}
+
+#[cfg(not(windows))]
+fn tls_config() -> TlsConfig {
+    TlsConfig::default()
+}
+
 fn agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(10)))
-            .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build())
+            .tls_config(tls_config())
             .build()
             .into()
     })
