@@ -5,6 +5,9 @@ name: Release
 # Run it from the Actions tab: the version is the latest v* tag with the patch number bumped (or the
 # Cargo.toml version if there are no tags yet), so nothing needs typing.
 # The first release uses README.md as its notes; later releases use GitHub's generated notes.
+#
+# It is a normal ("latest") release, not a pre-release, but the title and notes call the Linux build a
+# beta. Clear BETA_LABEL in the publish job to drop that once Linux has been proven on real hardware.
 
 on:
   workflow_dispatch:
@@ -115,17 +118,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
+          BETA_LABEL: " (Linux beta)"
         run: |
           ls -l artifacts
+          title="DimmerBut $TAG$BETA_LABEL"
           intro="**Windows:** download \`dimmerbut.exe\` and run it.
 
-          **Ubuntu / GNOME (Wayland):** download \`dimmerbut_${VERSION}_amd64.deb\`, then \`sudo apt install ./dimmerbut_${VERSION}_amd64.deb\`, log out and back in, and run \`gnome-extensions enable dimmerbut@manor7777.github.io\`."
+          **Ubuntu / GNOME (Wayland) - beta:** the Linux build is new and has not yet been tried on real hardware, so expect rough edges and please report them. Download \`dimmerbut_${VERSION}_amd64.deb\`, then \`sudo apt install ./dimmerbut_${VERSION}_amd64.deb\`, log out and back in, and run \`gnome-extensions enable dimmerbut@manor7777.github.io\`."
           if gh release list --limit 1 | grep -q .; then
             gh release create "$TAG" artifacts/dimmerbut.exe "artifacts/dimmerbut_${VERSION}_amd64.deb" \
-              --title "DimmerBut $TAG" --target "${{ github.sha }}" --notes "$intro" --generate-notes
+              --title "$title" --latest --target "${{ github.sha }}" --notes "$intro" --generate-notes
           else
             raw="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}"
             sed "s#(docs/screenshots/#($raw/docs/screenshots/#g" README.md > notes.md
             gh release create "$TAG" artifacts/dimmerbut.exe "artifacts/dimmerbut_${VERSION}_amd64.deb" \
-              --title "DimmerBut $TAG" --target "${{ github.sha }}" --notes-file notes.md
+              --title "$title" --latest --target "${{ github.sha }}" --notes-file notes.md
           fi

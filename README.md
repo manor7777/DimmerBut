@@ -49,7 +49,7 @@ gnome-extensions enable dimmerbut@manor7777.github.io
 
 A moon icon appears in the top bar; click it to open the flyout. The package also installs a udev rule and loads the `i2c-dev` module, so DDC/CI monitor control works without root. If the monitor sliders are missing, run `dimmerbut --diagnose`.
 
-> **Status:** the Linux build has been exercised in a headless GNOME Shell session (the shader, flyout, settings window, hotkeys, the extension enable/disable cycle and a `.deb` install) but not yet on real hardware. DDC/CI on real monitors, and how fullscreen video behaves under the dimming shader, are the parts most worth reporting back on.
+> **Linux beta:** the Linux build has been exercised in a headless GNOME Shell session (the shader, flyout, settings window, hotkeys, the extension enable/disable cycle and a `.deb` install) but not yet on real hardware. DDC/CI on real monitors, and how fullscreen video behaves under the dimming shader, are the parts most worth reporting back on.
 
 ### How it works on Ubuntu
 
