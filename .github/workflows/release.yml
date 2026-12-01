@@ -1,10 +1,10 @@
 name: Release
 
-# Builds a release exe on a Windows runner and publishes it as a GitHub release.
-# Run it from the Actions tab: the version is the latest v* tag with the patch number
-# bumped (or the Cargo.toml version if there are no tags yet), so nothing needs typing.
-# The first release uses README.md as its notes; later releases use GitHub's
-# generated notes.
+# Builds the Windows exe and the Ubuntu/GNOME .deb, then publishes both as ONE release, so the two
+# platforms always ship together at the same version. If either build fails, nothing is published.
+# Run it from the Actions tab: the version is the latest v* tag with the patch number bumped (or the
+# Cargo.toml version if there are no tags yet), so nothing needs typing.
+# The first release uses README.md as its notes; later releases use GitHub's generated notes.
 
 on:
   workflow_dispatch:
@@ -13,21 +13,18 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: dimmerbut-rs
-
       - name: Work out the version
-        shell: bash
+        id: v
         run: |
           last=$(git tag -l 'v*' --sort=-v:refname | head -1)
           if [ -z "$last" ]; then
@@ -36,36 +33,99 @@ jobs:
             IFS=. read -r major minor patch <<< "${last#v}"
             version="$major.$minor.$((patch + 1))"
           fi
-          echo "TAG=v$version" >> "$GITHUB_ENV"
-          # Stamp the build with the release version (not committed).
-          sed -i "0,/^version = .*/s//version = \"$version\"/" dimmerbut-rs/Cargo.toml
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dimmerbut-rs
+
+      - name: Stamp the version (not committed)
+        shell: bash
+        run: sed -i "0,/^version = .*/s//version = \"${{ needs.version.outputs.version }}\"/" dimmerbut-rs/Cargo.toml
 
       - name: Build
         working-directory: dimmerbut-rs
         run: cargo build --release
 
-      - name: Write release notes
-        id: notes
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dimmerbut-rs/target/release/dimmerbut.exe
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dimmerbut-rs
+
+      - name: Install packaging tools
         run: |
-          if gh release list --limit 1 | grep -q .; then
-            echo "first=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "first=true" >> "$GITHUB_OUTPUT"
-            raw="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}"
-            sed "s#(docs/screenshots/#($raw/docs/screenshots/#g" README.md > notes.md
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-bin binutils
+
+      - name: Stamp the version (not committed)
+        run: sed -i "0,/^version = .*/s//version = \"${{ needs.version.outputs.version }}\"/" dimmerbut-rs/Cargo.toml
+
+      - name: Test
+        working-directory: dimmerbut-rs
+        run: cargo test
+
+      - name: Build
+        working-directory: dimmerbut-rs
+        run: cargo build --release
+
+      - name: Build the .deb
+        run: packaging/linux/build-deb.sh "${{ needs.version.outputs.version }}" dimmerbut-rs/target/release/dimmerbut dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
       - name: Publish release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if [ "${{ steps.notes.outputs.first }}" = "true" ]; then
-            notes=(--notes-file notes.md)
+          ls -l artifacts
+          intro="**Windows:** download \`dimmerbut.exe\` and run it.
+
+          **Ubuntu / GNOME (Wayland):** download \`dimmerbut_${VERSION}_amd64.deb\`, then \`sudo apt install ./dimmerbut_${VERSION}_amd64.deb\`, log out and back in, and run \`gnome-extensions enable dimmerbut@manor7777.github.io\`."
+          if gh release list --limit 1 | grep -q .; then
+            gh release create "$TAG" artifacts/dimmerbut.exe "artifacts/dimmerbut_${VERSION}_amd64.deb" \
+              --title "DimmerBut $TAG" --target "${{ github.sha }}" --notes "$intro" --generate-notes
           else
-            notes=(--generate-notes)
+            raw="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}"
+            sed "s#(docs/screenshots/#($raw/docs/screenshots/#g" README.md > notes.md
+            gh release create "$TAG" artifacts/dimmerbut.exe "artifacts/dimmerbut_${VERSION}_amd64.deb" \
+              --title "DimmerBut $TAG" --target "${{ github.sha }}" --notes-file notes.md
           fi
-          gh release create "$TAG" dimmerbut-rs/target/release/dimmerbut.exe --title "DimmerBut $TAG" --target "${{ github.sha }}" "${notes[@]}"

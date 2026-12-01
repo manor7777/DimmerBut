@@ -1,0 +1,61 @@
+name: CI
+
+# Keeps both platforms building: tests and lints the Linux daemon and GNOME extension, and
+# type-checks the Windows app.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dimmerbut-rs
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-bin binutils
+
+      - name: Test
+        working-directory: dimmerbut-rs
+        run: cargo test
+
+      - name: Build the .deb
+        working-directory: dimmerbut-rs
+        run: |
+          cargo build --release
+          ../packaging/linux/build-deb.sh 0.0.0-ci target/release/dimmerbut ../dist
+          dpkg-deb -c ../dist/*.deb
+
+      - name: Check the GNOME extension
+        run: |
+          glib-compile-schemas --strict --dry-run gnome-extension/schemas
+          python3 -c "import json; json.load(open('gnome-extension/metadata.json'))"
+          for f in gnome-extension/*.js; do
+            cp "$f" "/tmp/$(basename "$f" .js).mjs"
+            node --check "/tmp/$(basename "$f" .js).mjs"
+          done
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: dimmerbut-rs
+
+      - name: Check
+        working-directory: dimmerbut-rs
+        run: cargo check

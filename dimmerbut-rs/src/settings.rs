@@ -1,5 +1,6 @@
 //! Persistent settings, stored at
-//! `%APPDATA%\DimmerBut\settings.json` with PascalCase keys.
+//! `%APPDATA%\DimmerBut\settings.json` (Windows) or `~/.config/DimmerBut/settings.json` (Linux)
+//! with PascalCase keys.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ pub const MAX_KELVIN: i32 = 6500;
 
 pub const MOD_ALT: u32 = 0x1;
 pub const MOD_CONTROL: u32 = 0x2;
+#[cfg(windows)]
 pub const MOD_SHIFT: u32 = 0x4;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -51,7 +53,8 @@ pub struct AppSettings {
     pub auto_poll_monitors: bool,
     pub poll_interval_seconds: i32,
 
-    // Hotkeys (modifiers are MOD_* flags, keys are Windows virtual-key codes)
+    // Hotkeys (Windows only: modifiers are MOD_* flags, keys are Windows virtual-key codes).
+    // On Linux the hotkeys live in the GNOME extension's GSettings instead.
     pub hotkeys_enabled: bool,
     pub increase_mods: u32,
     pub increase_key: i32,
@@ -95,9 +98,16 @@ impl Default for AppSettings {
     }
 }
 
+/// `%APPDATA%\DimmerBut` on Windows, `$XDG_CONFIG_HOME/DimmerBut` (default `~/.config/DimmerBut`) elsewhere.
 pub fn data_folder() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("DimmerBut")
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    base.unwrap_or_else(std::env::temp_dir).join("DimmerBut")
 }
 
 fn file_path() -> PathBuf {
@@ -144,6 +154,7 @@ impl AppSettings {
 }
 
 /// "Ctrl + Alt + Up" style text for a hotkey.
+#[cfg(windows)]
 pub fn format_hotkey(mods: u32, key: i32) -> String {
     if key == 0 {
         return "None".into();
@@ -162,6 +173,7 @@ pub fn format_hotkey(mods: u32, key: i32) -> String {
     parts.join(" + ")
 }
 
+#[cfg(windows)]
 fn key_name(vk: i32) -> String {
     match vk {
         0x08 => "Backspace".into(),
