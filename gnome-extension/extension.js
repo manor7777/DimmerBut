@@ -493,6 +493,7 @@ export default class DimmerButExtension extends Extension {
         try {
             this._effect = new GainEffect(r, g, b);
             Main.uiGroup.add_effect_with_name('dimmerbut-gain', this._effect);
+            this._setNoScanout(true);
             Main.uiGroup.queue_redraw();
             this._indicator?.setEffectError(null);
         } catch (e) {
@@ -503,10 +504,27 @@ export default class DimmerButExtension extends Extension {
         }
     }
 
+    // A fullscreen window with nothing over it (a video whose controls have faded) is sent straight to the
+    // display ("direct scanout"), bypassing the compositor and so our effect. Switch that off while dimming.
+    _setNoScanout(on) {
+        if (on === !!this._noScanout)
+            return;
+        try {
+            if (on)
+                Meta.add_debug_paint_flag(Meta.DebugPaintFlag.DISABLE_DIRECT_SCANOUT);
+            else
+                Meta.remove_debug_paint_flag(Meta.DebugPaintFlag.DISABLE_DIRECT_SCANOUT);
+            this._noScanout = on;
+        } catch (e) {
+            console.error(`DimmerBut: could not toggle direct scanout: ${e.message}`);
+        }
+    }
+
     _removeEffect() {
         if (!this._effect)
             return;
         Main.uiGroup.remove_effect(this._effect);
+        this._setNoScanout(false);
         this._effect = null;
         this._gains = [1, 1, 1];
         Main.uiGroup.queue_redraw();
