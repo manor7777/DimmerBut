@@ -44,9 +44,14 @@ const DimmerProxy = Gio.DBusProxy.makeProxyWrapper(IFACE_XML);
 const GAIN_EPSILON = 0.0005;
 
 // -------------------------------------------------------------------------------------------------
-// The dim/tint shader: multiplies each colour channel by a constant gain (premultiplied alpha, so
-// scaling rgb alone is right). The gains are baked into the source, so a change builds a new effect.
+// The dim/tint shader: multiplies each colour channel by a gain (premultiplied alpha, so scaling rgb
+// alone is right). One effect is made when dimming starts and kept until it stops; a change only sets
+// the gain uniforms. Swapping in a new effect for every step (as before) leaked a full-screen buffer
+// per step in gnome-shell while the screen magnifier was on: hundreds of MB during a night-mode fade.
 // -------------------------------------------------------------------------------------------------
+
+// GJS passes a whole number (1, 0) as an int, which a float uniform rejects; nudge it off the integer.
+const asFloat = v => (Number.isInteger(v) ? v - 1e-6 : v);
 
 const GainEffect = GObject.registerClass(
 class DimmerButGainEffect extends Clutter.ShaderEffect {
@@ -56,10 +61,21 @@ class DimmerButGainEffect extends Clutter.ShaderEffect {
         super._init();
         this.set_shader_source(`
             uniform sampler2D tex;
+            uniform float gain_r;
+            uniform float gain_g;
+            uniform float gain_b;
             void main() {
                 vec4 c = texture2D(tex, cogl_tex_coord_in[0].st);
-                cogl_color_out = vec4(c.rgb * vec3(${r.toFixed(5)}, ${g.toFixed(5)}, ${b.toFixed(5)}), c.a);
+                cogl_color_out = vec4(c.rgb * vec3(gain_r, gain_g, gain_b), c.a);
             }`);
+        this.setGains(r, g, b);
+    }
+
+    setGains(r, g, b) {
+        this.set_uniform_value('gain_r', asFloat(r));
+        this.set_uniform_value('gain_g', asFloat(g));
+        this.set_uniform_value('gain_b', asFloat(b));
+        this.queue_repaint();
     }
 
     vfunc_paint_target(node, paintContext) {
@@ -488,8 +504,11 @@ export default class DimmerButExtension extends Extension {
         }
         if (this._effect && this._gains.every((v, i) => Math.abs(v - gains[i]) < GAIN_EPSILON))
             return;
-        this._removeEffect();
         this._gains = [r, g, b];
+        if (this._effect) {
+            this._effect.setGains(r, g, b);
+            return;
+        }
         try {
             this._effect = new GainEffect(r, g, b);
             Main.uiGroup.add_effect_with_name('dimmerbut-gain', this._effect);
