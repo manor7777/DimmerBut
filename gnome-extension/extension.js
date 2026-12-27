@@ -339,7 +339,8 @@ class DimmerButIndicator extends PanelMenu.Button {
         const lvl = state.effective_level;
         this._label.text = `${lvl}%`;
         this._label.visible = lvl > 0;
-        this.accessible_name = `DimmerBut - ${lvl}%` + (state.night_enabled ? ` | Night ${Math.round(state.night_kelvin)}K` : '');
+        // Leave accessible_name as the fixed 'DimmerBut' set in _init: panel managers such as Veil use it to
+        // identify the icon, so putting the level or temperature in it makes them see a new icon each change.
 
         this._dim.setValue(Math.round(lvl / state.step), `${lvl}%`);
 
